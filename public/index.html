@@ -20,10 +20,46 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const { useState, useRef } = React;
+        const { useState, useRef, useEffect } = React;
 
         // v2 改为相对路径（同源部署）
         const API_BASE = "/api";
+
+        // ============ 随机码验证 ============
+        const ACCESS_CODE = "SmartSolve"; // 验证码：SmartSolve
+
+        function VerifyGate({ onVerified }) {
+            const [code, setCode] = useState('');
+            const [error, setError] = useState('');
+
+            const handleSubmit = () => {
+                if (code.trim() === ACCESS_CODE) {
+                    localStorage.setItem('ss_verified', '1');
+                    onVerified();
+                } else {
+                    setError('验证码错误');
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-8 w-full max-w-sm text-center">
+                        <div className="text-4xl mb-4">🔐</div>
+                        <h2 className="text-xl font-bold text-slate-800 mb-2">访问验证</h2>
+                        <p className="text-sm text-slate-500 mb-6">请输入验证码以使用本工具</p>
+                        <input type="text" value={code} onChange={(e) => { setCode(e.target.value); setError(''); }}
+                            onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+                            className="w-full border rounded-xl px-4 py-3 text-center text-lg tracking-widest outline-none focus:ring-2 focus:ring-indigo-200 mb-4"
+                            placeholder="输入验证码" autoFocus />
+                        {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
+                        <button onClick={handleSubmit}
+                            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-medium transition">
+                            确认
+                        </button>
+                    </div>
+                </div>
+            );
+        }
 
         // 渲染 Markdown + LaTeX
         function renderMathContent(text) {
@@ -89,6 +125,10 @@
         }
 
         function App() {
+            const [verified, setVerified] = useState(() => localStorage.getItem('ss_verified') === '1');
+
+            if (!verified) return <VerifyGate onVerified={() => setVerified(true)} />;
+
             const [step, setStep] = useState(1);
             const [inputType, setInputType] = useState('text');
             const [textInput, setTextInput] = useState('');
