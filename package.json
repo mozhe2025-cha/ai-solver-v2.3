@@ -1,0 +1,19 @@
+{
+  "name": "ai-solver-v2.3",
+  "version": "2.3.0",
+  "description": "SmartSolve AI v2.3 - 智能解题（Vercel 部署版）",
+  "main": "api/solve.js",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod",
+    "deploy:preview": "vercel"
+  },
+  "dependencies": {
+    "openai": "^4.20.0",
+    "formidable": "^3.5.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}

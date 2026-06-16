@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmartSolve AI v2.3 - 智能解题</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        .katex-display { margin: 0.5em 0; overflow-x: auto; }
+        .katex { font-size: 1.1em; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef } = React;
+
+        // v2 改为相对路径（同源部署）
+        const API_BASE = "/api";
+
+        // 渲染 Markdown + LaTeX
+        function renderMathContent(text) {
+            if (!text) return '';
+
+            const placeholders = [];
+            let t = text;
+
+            // 块级公式: $$...$$ / \[...\]
+            t = t.replace(/\$\$([\s\S]*?)\$\$/g, (match, formula) => {
+                try {
+                    placeholders.push(katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false }));
+                    return `%%PH_${placeholders.length - 1}%%`;
+                } catch { return match; }
+            });
+            t = t.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => {
+                try {
+                    placeholders.push(katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false }));
+                    return `%%PH_${placeholders.length - 1}%%`;
+                } catch { return match; }
+            });
+
+            // 行内公式: $...$ / \(...\)
+            t = t.replace(/\$([^\$\n]+?)\$/g, (match, formula) => {
+                try {
+                    placeholders.push(katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false }));
+                    return `%%PH_${placeholders.length - 1}%%`;
+                } catch { return match; }
+            });
+            t = t.replace(/\\\(([^]*?)\\\)/g, (match, formula) => {
+                try {
+                    placeholders.push(katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false }));
+                    return `%%PH_${placeholders.length - 1}%%`;
+                } catch { return match; }
+            });
+
+            let html = marked.parse(t);
+            html = html.replace(/%%PH_(\d+)%%/g, (m, i) => placeholders[parseInt(i)]);
+            return html;
+        }
+
+        // 步骤条
+        function StepBar({ step }) {
+            return (
+                <div className="w-full max-w-4xl mb-8 flex justify-between relative">
+                    <div className="absolute left-0 right-0 top-1/2 h-0.5 bg-slate-200 -translate-y-1/2 z-0"></div>
+                    {[1, 2, 3].map((num) => (
+                        <div key={num} className="relative z-10 flex flex-col items-center">
+                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold ${
+                                step === num ? 'bg-indigo-600 text-white ring-4 ring-indigo-100' :
+                                step > num ? 'bg-emerald-500 text-white' :
+                                'bg-white border-2 border-slate-200 text-slate-400'
+                            }`}>
+                                {step > num ? '✓' : num}
+                            </div>
+                            <span className="text-xs mt-1 text-slate-500">
+                                {num === 1 ? '输入' : num === 2 ? '确认' : '解答'}
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            );
+        }
+
+        function App() {
+            const [step, setStep] = useState(1);
+            const [inputType, setInputType] = useState('text');
+            const [textInput, setTextInput] = useState('');
+            const [selectedImage, setSelectedImage] = useState(null);
+            const [imageFile, setImageFile] = useState(null);
+            const [latexCode, setLatexCode] = useState('');
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [solution, setSolution] = useState('');
+            const fileInputRef = useRef(null);
+
+            const handleImageChange = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    setImageFile(file);
+                    setSelectedImage(URL.createObjectURL(file));
+                }
+            };
+
+            // Step 1 → Step 2
+            const handleConvertToLatex = async () => {
+                setIsProcessing(true);
+                const formData = new FormData();
+                if (inputType === 'image' && imageFile) {
+                    formData.append('file', imageFile);
+                } else {
+                    formData.append('text', textInput);
+                }
+
+                try {
+                    const response = await fetch(`${API_BASE}/ocr-latex`, { method: 'POST', body: formData });
+                    const data = await response.json();
+                    if (response.ok) {
+                        setLatexCode(data.latex);
+                        setStep(2);
+                    } else {
+                        alert("识别失败：" + (data.detail || "未知错误"));
+                    }
+                } catch (error) {
+                    alert("请求失败，请检查后端是否启动：" + error.message);
+                } finally {
+                    setIsProcessing(false);
+                }
+            };
+
+            // Step 2 → Step 3
+            const handleSolve = async () => {
+                setIsProcessing(true);
+                setStep(3);
+                setSolution('');
+
+                try {
+                    const response = await fetch(`${API_BASE}/solve`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ latex_question: latexCode }),
+                    });
+                    const data = await response.json();
+                    if (response.ok) {
+                        setSolution(data.solution);
+                    } else {
+                        setSolution("解题出错：" + (data.detail || "未知错误"));
+                    }
+                } catch (error) {
+                    setSolution("请求失败：" + error.message);
+                } finally {
+                    setIsProcessing(false);
+                }
+            };
+
+            const resetAll = () => {
+                setStep(1);
+                setLatexCode('');
+                setSolution('');
+                setSelectedImage(null);
+                setImageFile(null);
+                setTextInput('');
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-50 text-slate-800 p-6 flex flex-col items-center">
+                    <header className="w-full max-w-4xl mb-8 flex justify-between items-center">
+                        <div className="flex items-center space-x-2">
+                            <span className="text-2xl">✨</span>
+                            <h1 className="text-2xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
+                                SmartSolve AI v2.3
+                            </h1>
+                        </div>
+                        {step > 1 && (
+                            <button onClick={resetAll} className="text-sm text-slate-500 hover:text-indigo-600">
+                                ↻ 重新开始
+                            </button>
+                        )}
+                    </header>
+
+                    <StepBar step={step} />
+
+                    <main className="w-full max-w-4xl bg-white rounded-2xl shadow-sm border border-slate-100 p-6 min-h-[400px]">
+
+                        {/* Step 1: 输入 */}
+                        {step === 1 && (
+                            <div className="space-y-6">
+                                <div className="flex space-x-4 border-b pb-4">
+                                    <button onClick={() => setInputType('text')}
+                                        className={`px-4 py-2 rounded-lg text-sm font-medium ${inputType === 'text' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500'}`}>
+                                        📝 文本输入
+                                    </button>
+                                    <button onClick={() => setInputType('image')}
+                                        className={`px-4 py-2 rounded-lg text-sm font-medium ${inputType === 'image' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500'}`}>
+                                        📷 上传图片
+                                    </button>
+                                </div>
+
+                                {inputType === 'text' ? (
+                                    <textarea value={textInput} onChange={(e) => setTextInput(e.target.value)}
+                                        className="w-full h-40 p-4 border rounded-xl outline-none focus:ring-2 focus:ring-indigo-200 resize-none"
+                                        placeholder="输入您的题目，例如：已知函数 f(x) = x² - 2x + 3，求 f(x) 在区间 [0, 3] 上的最大值和最小值。" />
+                                ) : (
+                                    <div onClick={() => fileInputRef.current?.click()}
+                                        className="border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center cursor-pointer hover:bg-slate-50 transition">
+                                        <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageChange}
+                                            className="hidden" />
+                                        {selectedImage ? (
+                                            <img src={selectedImage} alt="Preview" className="max-h-48 object-contain rounded-lg" />
+                                        ) : (
+                                            <div className="text-center text-slate-400">
+                                                <p className="text-4xl mb-2">📷</p>
+                                                <p>点击或拖拽图片至此处上传</p>
+                                                <p className="text-xs mt-1">支持 JPG、PNG 格式</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="flex justify-end">
+                                    <button onClick={handleConvertToLatex}
+                                        disabled={isProcessing || (inputType === 'text' ? !textInput : !imageFile)}
+                                        className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white px-6 py-3 rounded-xl flex items-center space-x-2 transition">
+                                        {isProcessing ? (
+                                            <span className="animate-spin">⏳</span>
+                                        ) : (
+                                            <>
+                                                <span>下一步：转为 LaTeX</span>
+                                                <span>→</span>
+                                            </>
+                                        )}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Step 2: 确认 LaTeX */}
+                        {step === 2 && (
+                            <div className="space-y-6">
+                                <h3 className="text-lg font-semibold">确认识别出的内容</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="text-xs text-slate-500 mb-1 block">LaTeX 代码（可编辑）</label>
+                                        <textarea value={latexCode} onChange={(e) => setLatexCode(e.target.value)}
+                                            className="w-full h-48 p-4 font-mono text-sm bg-slate-900 text-green-400 rounded-xl outline-none resize-none" />
+                                    </div>
+                                    <div>
+                                        <label className="text-xs text-slate-500 mb-1 block">实时预览</label>
+                                        <div className="w-full h-48 p-4 border rounded-xl bg-slate-50 overflow-auto prose max-w-none"
+                                            dangerouslySetInnerHTML={{ __html: renderMathContent(latexCode) }}>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex justify-between">
+                                    <button onClick={() => setStep(1)} className="text-slate-500 hover:text-indigo-600 transition">
+                                        ← 返回修改
+                                    </button>
+                                    <button onClick={handleSolve}
+                                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl flex items-center space-x-2 transition">
+                                        <span>▶</span>
+                                        <span>开始解题</span>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Step 3: 解答结果 */}
+                        {step === 3 && (
+                            <div className="space-y-6">
+                                <div className="flex justify-between items-center">
+                                    <h3 className="text-lg font-semibold">AI 解答结果</h3>
+                                    <button onClick={resetAll}
+                                        className="text-indigo-600 hover:text-indigo-800 flex items-center space-x-1 transition">
+                                        <span>↻</span><span>下一题</span>
+                                    </button>
+                                </div>
+                                <div className="border rounded-xl bg-slate-50 p-6 min-h-[300px]">
+                                    {isProcessing ? (
+                                        <div className="flex items-center space-x-2 text-slate-500">
+                                            <span className="animate-spin">⏳</span>
+                                            <span>AI 正在思考中...</span>
+                                        </div>
+                                    ) : (
+                                        <div className="prose max-w-none"
+                                            dangerouslySetInnerHTML={{ __html: renderMathContent(solution) }}>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    <footer className="mt-8 text-xs text-slate-400">
+                        SmartSolve AI v2.3 · Powered by DeepSeek + MiMo · Vercel
+                    </footer>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
